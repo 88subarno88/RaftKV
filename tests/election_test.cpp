@@ -207,5 +207,23 @@ TEST(Election, RejectsVoteForStaleLog) {
     EXPECT_EQ(node->current_term(), args.term);
 }
 
+// Regression: each granted vote used to be counted twice (RequestVote was
+// broadcast both by become_candidate() and by on_election_timeout()), so a
+// node that could reach only one peer reached a 5-node quorum of 3.
+TEST(Election, MinorityPartitionNeverElectsLeader) {
+    TestCluster c(5);
+    c.net.partition({{0, 1}, {2, 3, 4}});
+    for (int t = 0; t < 3000; ++t) {
+        c.run_for(1);
+        ASSERT_NE(c.nodes[0]->raft->role(), Role::Leader) << "node 0 led a 2-of-5 minority at t=" << c.clock_ms;
+        ASSERT_NE(c.nodes[1]->raft->role(), Role::Leader) << "node 1 led a 2-of-5 minority at t=" << c.clock_ms;
+    }
+    int majority_leaders = 0;
+    for (int i = 2; i < 5; ++i) {
+        if (c.nodes[i]->raft->role() == Role::Leader) majority_leaders++;
+    }
+    EXPECT_EQ(majority_leaders, 1) << "the 3-node majority should still elect exactly one leader";
+}
+
 }
 } 

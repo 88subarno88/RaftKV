@@ -56,7 +56,8 @@ void Raft::become_candidate() {
     ++hard_.current_term;
     hard_.voted_for = cfg_.self_id; // Vote for self
     persist_hard_state();           // Durable before requesting votes
-    votes_received_ = 1; 
+    votes_granted_.clear();
+    votes_granted_.insert(cfg_.self_id);
     reset_election_timer();
     // Broadcast RequestVote
     RequestVoteArgs args;
@@ -67,16 +68,17 @@ void Raft::become_candidate() {
     for (NodeId peer : cfg_.cluster) {
         if (peer == cfg_.self_id) continue;
         
-        transport_->send_request_vote(peer, args, [this, term = hard_.current_term](const RequestVoteReply& reply) {
-            // Drop stale replies
-            if (role_ != Role::Candidate || hard_.current_term != term) return;
+        transport_->send_request_vote(peer, args, [this, peer, term = hard_.current_term](const RequestVoteReply& reply) {
+            // A higher term always wins, even if this reply is otherwise stale
             if (reply.term > hard_.current_term) {
                 become_follower(reply.term, std::nullopt);
                 return;
             }
+            // Drop stale replies (already won, stepped down, or moved to a new term)
+            if (role_ != Role::Candidate || hard_.current_term != term) return;
             if (reply.vote_granted) {
-                votes_received_++;
-                if (votes_received_ >= quorum()) {
+                votes_granted_.insert(peer);
+                if ((int)votes_granted_.size() >= quorum()) {
                     become_leader();
                 }
             }

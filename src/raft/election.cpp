@@ -7,41 +7,10 @@ void Raft::on_election_timeout() {
     if (role_ == Role::Leader) {
         return;
     }
-    // Become candidate (bumps term, self-votes, persists, resets timer)
+    // Become candidate: bumps term, self-votes, persists, resets the timer and
+    // sends RequestVote to every peer. It is the only place that solicits
+    // votes; a second round here would let one peer's grant count twice.
     become_candidate();
-    //Build args once
-    RequestVoteArgs args;
-    args.term  = hard_.current_term;
-    args.candidate_id = cfg_.self_id;
-    args.last_log_index = log_.last_index();
-    args.last_log_term  = log_.last_term();
-    // Capture the term  campaign in. If a callback arrives late after 
-    // already moved on to a higher term,  must ignore it.
-    Term campaign_term = hard_.current_term;
-    // Solicit votes from all peers
-    for (NodeId peer : cfg_.cluster) {
-        if (peer == cfg_.self_id) {
-            continue;
-        }
-        transport_->send_request_vote(peer, args, [this, campaign_term](const RequestVoteReply& reply) {
-            // If the peer has a higher term, are obsolete immediately.
-            if (reply.term > hard_.current_term) {
-                become_follower(reply.term, std::nullopt);
-                return;
-            }
-            // Stale callback check ->Did  already win, step down, or start a new election?
-            if (role_ != Role::Candidate || hard_.current_term != campaign_term) {
-                return; 
-            }
-            // Count the vote
-            if (reply.vote_granted) {
-                votes_received_++;
-                if (votes_received_ >= quorum()) {
-                    become_leader();
-                }
-            }
-        });
-    }
 }
 
 RequestVoteReply Raft::handle_request_vote(const RequestVoteArgs& a) {

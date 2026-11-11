@@ -14,15 +14,14 @@ be driven deterministically in a simulated network.
 
 | Area | State |
 |---|---|
-| Consensus core (`raft_core`) | Implemented; 17/17 unit tests pass, clean under ASan/UBSan |
+| Consensus core (`raft_core`) | Implemented; 18/18 unit tests pass, clean under ASan/UBSan |
 | Durable WAL + torn-write recovery | Implemented and tested |
 | Snapshots / log compaction | Implemented; not covered by tests |
 | gRPC transport | Implemented; not covered by tests |
 | `raftkv-server` | **Config is hardcoded — does not parse its CLI flags** |
 | `chaos/partition.py` | Cannot work until the server parses flags |
 
-There is one **known safety bug** that lets a minority node win an election.
-See [Known issues](#known-issues) before using this for anything real.
+See [Known issues](#known-issues) for what is still incomplete before using this for anything real.
 
 ---
 
@@ -429,29 +428,7 @@ Two rules the harness must respect, both learned the hard way:
 
 ## Known issues
 
-### 1. A minority node can win an election (safety bug)
-
-`Raft::on_election_timeout` calls `become_candidate()`, which **already** broadcasts
-`RequestVote` to every peer, and then broadcasts a **second** round itself. Each reply
-runs a callback that does `votes_received_++`, so a single peer's grant is counted
-twice.
-
-The consequence is not cosmetic. In a 5-node cluster partitioned `{0,1} | {2,3,4}`,
-node 0 can reach only node 1 — two real votes against a quorum of three — yet it
-becomes leader:
-
-```
-node0 role=Leader   (quorum needs 3 of 5; only 2 reachable)
-```
-
-Both sides of the partition can therefore hold a leader in the same term, which is
-split brain and can lose committed writes. The fix is to delete the duplicate
-broadcast in `src/raft/election.cpp` so `become_candidate()` is the only sender.
-
-The existing tests do not catch it because they use 3-node clusters where the inflated
-count happens to coincide with a genuine majority.
-
-### 2. `raftkv-server` ignores its command line
+### 1. `raftkv-server` ignores its command line
 
 `src/server/main.cpp` documents `--id`, `--peers`, and `--data`, and its signature
 takes `argc`/`argv`, but it never reads them. `self_id`, the peer address map, and the
@@ -461,14 +438,14 @@ it is node 0 and writes to `./data/n0`.
 `chaos/partition.py` passes those exact flags, so the chaos harness cannot bring up a
 real cluster until the parsing is implemented.
 
-### 3. No randomized election timeout in production
+### 2. No randomized election timeout in production
 
 The event loop in `main.cpp` uses a fixed `cfg.election_max` for every node, with a
 comment noting randomization is "assumed in reality". As described above, identical
 timeouts across nodes are precisely the condition that livelocks elections. The
 `Config` already carries the range; the loop needs to draw from it.
 
-### 4. `snapshot_store.cpp` is dead and inconsistent
+### 3. `snapshot_store.cpp` is dead and inconsistent
 
 It compiles into `raft_core` and exports `write_snapshot_atomic`/`read_snapshot`, but
 nothing calls them — `FileStorage` implements snapshot persistence inline. The two
@@ -476,7 +453,7 @@ formats also disagree: `snapshot_store.cpp` writes a 24-byte header of three `u6
 while `wal.cpp` writes and reads a 20-byte header of `u64, u64, u32`. Wiring the two
 together without reconciling the header would corrupt snapshots.
 
-### 5. Untested subsystems
+### 4. Untested subsystems
 
 Snapshotting, `InstallSnapshot`, and the gRPC transport have no test coverage. The
 snapshot code paths in particular are the most intricate in the codebase — divergent

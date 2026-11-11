@@ -6,6 +6,7 @@
 #include "raftkv/transport.hpp"
 #include "raftkv/state_machine.hpp"
 #include <unordered_map>
+#include <unordered_set>
 #include <chrono>
 #include <random>
 
@@ -79,7 +80,9 @@ private:
 
     std::unordered_map<NodeId, LogIndex> next_index_;
     std::unordered_map<NodeId, LogIndex> match_index_;
-    int votes_received_ = 0;
+    // Peers that granted their vote this term (including ourselves). A set, so
+    // a duplicated or retried reply from the same peer is counted once.
+    std::unordered_set<NodeId> votes_granted_;
     
     // RNG for election timeouts
     std::mt19937 rng_;
